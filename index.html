@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>GALAXY - Touchingly Retro Space Game</title>
+  <style>
+    html, body { background: #080820; margin: 0; padding: 0; }
+    canvas { display: block; margin: 0 auto; background: #080820; image-rendering: pixelated; }
+    body { overflow: hidden; }
+  </style>
+</head>
+<body>
+<canvas id="game" width="800" height="600"></canvas>
+<script>
+// ==================== GAME CONSTANTS ==========================
+const WIDTH = 800, HEIGHT = 600;
+const SHIP_SIZE = 18;
+const PLANET_SIZE = 40;
+const HUB_SIZE = 60;
+const FPS = 60;
+const STAR_COUNT = 150;
+const SHIP_COLOR = "#b4dcff";
+const PLANET_COLS = ["#f0c020", "#8cffb0", "#c8a0ff"];
+const HUB_COL = "#ff6464";
+const FONT = "18px monospace";
+const FONT_BIG = "bold 40px monospace";
+const TEXT_COL = "#f0f0f0";
+const CRT_LINE_ALPHA = 0.10;
+
+// ==================== GAME DATA STRUCTURES =====================
+class Ship {
+  constructor() {
+    this.x = WIDTH/2;
+    this.y = HEIGHT/2;
+    this.speed = 3;
+    this.cargo = 5;
+    this.credits = 40;
+    this.upgrades = {speed: 1, cargo: 1};
+  }
+  rect() {
+    return {x: this.x-SHIP_SIZE/2, y: this.y-SHIP_SIZE/2, w: SHIP_SIZE, h: SHIP_SIZE};
+  }
+}
+
+class Location {
+  constructor(name, x, y, kind, color) {
+    this.name = name;
+    this.x = x;
+    this.y = y;
+    this.kind = kind;
+    this.color = color;
+    this.size = kind === "hub" ? HUB_SIZE : PLANET_SIZE;
+  }
+  rect() {
+    let s = this.size;
+    return {x: this.x-s/2, y: this.y-s/2, w: s, h: s};
+  }
+}
+
+// ==================== GAME INITIALIZATION =====================
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const ship = new Ship();
+let galaxy = [];
+function makeGalaxy() {
+  // Hub at bottom center
+  galaxy = [new Location("StarHub", WIDTH/2, HEIGHT-100, "hub", HUB_COL)];
+  // Planets random
+  for (let i=0; i<3; ++i) {
+    let px = Math.floor(Math.random()*(WIDTH-200)+100);
+    let py = Math.floor(Math.random()*HEIGHT/2+60);
+    galaxy.push(new Location("Planet-"+(i+1), px, py, "planet", PLANET_COLS[i%PLANET_COLS.length]));
+  }
+}
+makeGalaxy();
+
+let atLocation = null, menuActive = false;
+let keys = {};
+window.addEventListener('keydown', (e)=>{ keys[e.key] = true; handleMenuInput(e); });
+window.addEventListener('keyup', (e)=>{ keys[e.key] = false; });
+
+// Starfield generator with fixed seed
+let stars = [];
+function makeStars() {
+  stars = [];
+  for(let i=0; i<STAR_COUNT; ++i) {
+    stars.push({
+      x: Math.floor(Math.random()*WIDTH),
+      y: Math.floor(Math.random()*HEIGHT),
+      r: Math.random()<0.90 ? 1 : 2,
+      c: `rgb(${180+Math.floor(Math.random()*75)},${180+Math.floor(Math.random()*75)},${180+Math.floor(Math.random()*75)})`
+    });
+  }
+}
+makeStars();
+
+// ==================== DRAW FUNCTIONS ===========================
+function drawStarfield() {
+  for(const star of stars) {
+    ctx.fillStyle = star.c;
+    ctx.beginPath();
+    ctx.arc(star.x,star.y,star.r,0,2*Math.PI);
+    ctx.fill();
+  }
+}
+
+function drawLocations() {
+  for(const loc of galaxy) {
+    ctx.beginPath();
+    ctx.arc(loc.x, loc.y, loc.size/2, 0, 2*Math.PI);
+    ctx.closePath();
+    ctx.fillStyle = loc.color;
+    ctx.globalAlpha = 0.9;
+    ctx.fill();
+    ctx.globalAlpha = 1.0;
+    ctx.font = FONT;
+    ctx.fillStyle = TEXT_COL;
+    ctx.textAlign = "center";
+    ctx.fillText(loc.name, loc.x, loc.y+loc.size/2+22);
+  }
+}
+
+function drawShip() {
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+  ctx.beginPath();
+  ctx.moveTo(0,-SHIP_SIZE/2);
+  ctx.lineTo(-SHIP_SIZE/2,SHIP_SIZE/2);
+  ctx.lineTo(SHIP_SIZE/2,SHIP_SIZE/2);
+  ctx.closePath();
+  ctx.fillStyle = SHIP_COLOR;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawHUD() {
+  ctx.font = FONT;
+  ctx.fillStyle = TEXT_COL;
+  ctx.textAlign = "left";
+  ctx.fillText(`Credits: ${ship.credits}   Speed: ${ship.speed}   Cargo: ${ship.cargo}`, 15, 30);
+}
+
+function drawMenu() {
+  // Menu box
+  ctx.font = FONT_BIG;
+  ctx.textAlign = "center";
+  ctx.fillStyle = TEXT_COL;
+  ctx.fillText(`Docked at ${atLocation.name}`, WIDTH/2, HEIGHT/4);
+
+  ctx.font = FONT;
+  ctx.textAlign = "left";
+  let opts = [], y = HEIGHT/4+54;
+  if(atLocation.kind==="hub") {
+    opts.push(["1) Upgrade Speed (10c)", "speed"]);
+    opts.push(["2) Upgrade Cargo (10c)", "cargo"]);
+  } else {
+    if(ship.cargo>0) opts.push([`1) Trade Minerals (+20c/-1 cargo)`, "trade"]);
+  }
+  opts.push(["0) Undock", "undock"]);
+  opts.forEach(([txt, tok], idx)=>{
+    ctx.fillStyle = tok==="undock" ? "#a0ffa0" : TEXT_COL;
+    ctx.fillText(txt, WIDTH/2-80, y+idx*36);
+  });
+}
+
+function drawCRTLines() {
+  ctx.save();
+  ctx.globalAlpha = CRT_LINE_ALPHA;
+  ctx.strokeStyle = "#000";
+  for(let y=0;y<HEIGHT;y+=4) {
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(WIDTH,y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1.0;
+  ctx.restore();
+}
+
+// ===================== COLLISIONS, MENU ========================
+function rectsOverlap(r1, r2) {
+  return r1.x < r2.x+r2.w && r2.x < r1.x+r1.w && r1.y < r2.y+r2.h && r2.y < r1.y+r1.h;
+}
+function checkArrivals() {
+  for(const loc of galaxy) {
+    let sbox = {...ship.rect()};
+    sbox.x -= 13; sbox.y -= 13; sbox.w += 26; sbox.h += 26;
+    if(rectsOverlap(sbox, loc.rect())) return loc;
+  }
+  return null;
+}
+function handleMenuInput(e) {
+  if(!menuActive) return;
+  if(e.type!=="keydown") return;
+  if(e.key==="1") {
+    if(atLocation.kind==="hub" && ship.credits >= 10) {
+      ship.speed++; ship.credits -= 10;
+      menuActive=false; atLocation=null;
+    }
+    else if(atLocation.kind==="planet" && ship.cargo>0) {
+      ship.credits += 20; ship.cargo -= 1;
+      menuActive = false; atLocation=null;
+    }
+  }
+  else if(e.key==="2" && atLocation.kind==="hub" && ship.credits>=10) {
+    ship.cargo++; ship.credits -= 10;
+    menuActive=false; atLocation=null;
+  }
+  else if(e.key==="0") {
+    menuActive=false; atLocation=null;
+  }
+}
+
+// ===================== GAME LOOP ===============================
+function update() {
+  if(!menuActive) {
+    let dx=0, dy=0;
+    if(keys["ArrowLeft"]){dx--;}
+    if(keys["ArrowRight"]){dx++;}
+    if(keys["ArrowUp"]){dy--;}
+    if(keys["ArrowDown"]){dy++;}
+    if(dx!==0 || dy!==0) {
+      let norm = Math.sqrt(dx*dx+dy*dy) || 1;
+      ship.x = Math.max(10,Math.min(WIDTH-10, ship.x + dx/ norm * ship.speed));
+      ship.y = Math.max(10,Math.min(HEIGHT-10, ship.y + dy/ norm * ship.speed));
+    }
+    if(keys[" "] || keys["Spacebar"]) { // Space to dock
+      let loc = checkArrivals();
+      if(loc) {
+        atLocation=loc; menuActive=true;
+      }
+    }
+  }
+}
+
+function render() {
+  ctx.clearRect(0,0,WIDTH,HEIGHT);
+  drawStarfield();
+  drawLocations();
+  drawShip();
+  drawHUD();
+  if(menuActive) drawMenu();
+  drawCRTLines();
+}
+
+function loop() {
+  update();
+  render();
+  requestAnimationFrame(loop);
+}
+
+// ===================== START GAME ==============================
+loop();
+</script>
+</body>
+</html>
